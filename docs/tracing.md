@@ -23,13 +23,14 @@ Tempo also turns the traces into a live **service graph**: who calls whom, how o
 | Span | Where | Recorded attributes |
 | :-- | :-- | :-- |
 | `http post /sales/{saleId}/buy` | sale-service | route (template, not the id), status, outcome |
-| `authenticate bearertoken`, `authorize request` | sale-service | none |
 | `evalsha` ×2 | sale-service → Redis | the command only. **Never the keys**: the rate-limit key contains the user id. |
 | `order-created send` | sale-service → Kafka | topic |
 | `order-created process` | order-service | topic, partition, offset, consumer group |
 | `query` | order-service → PostgreSQL | SQL text with `?` placeholders. **Never the values** (user id, order token). |
 
-Order payment, the admin endpoints and the background jobs are traced the same way.
+Order payment, the admin endpoints and the background jobs are traced the same way. Spring Security's own observations (filter chain, authenticate, authorize) are switched off: they were the largest instrumentation cost under load (see [performance.md](performance.md)). The JWT check's time is still inside the request span.
+
+A warm purchase, as in the screenshot above, takes about **39 ms end to end**: 25 ms in sale-service (JWT check, two Redis scripts, Kafka send and its acknowledgement), then about 11 ms in order-service to process the event and write the order.
 
 **No personal data in traces.** Spans leave the services, so they carry no user id, order token or event payload. `TracePropagationTest` sends an order event carrying a known trace id through a real Kafka broker, checks that the processing and the `INSERT` join that trace as children of the producer's span, and fails if the buyer's id or order token appears anywhere in the spans.
 

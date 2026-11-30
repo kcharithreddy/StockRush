@@ -263,6 +263,13 @@ Every request gets an id from Nginx, returned as `X-Request-Id` and carried thro
 
 **Distributed tracing.** Every purchase is also one OpenTelemetry trace across both services, through Kafka. The trace covers the JWT check, the Redis scripts, the Kafka send, order processing and the database write. Traces are stored in Grafana Tempo, which also draws a live service graph. Traces carry no user ids or order tokens, and a test enforces it. Tracing 100% of a 20,000-buyer burst cost about 14% throughput, while 10% sampling cost nothing measurable; load-test mode uses 10%. Details, measurements and how to find a purchase: [docs/tracing.md](docs/tracing.md).
 
+**Performance work, measured before optimising.** Splitting the hot Redis key was the plan, but in a 20,000-buyer burst Redis used under 10% CPU (12 µs per buy script). The bottleneck was the Java service. A Flight Recorder profile showed that instrumentation (Micrometer and tracing) took more CPU than the buy logic, mostly Spring Security's per-filter observations. Switching those off gave +4–13% throughput and 5–12% lower p95, in every paired run. Three other ideas were measured and rejected:
+- Java 25: no gain and more memory;
+- virtual threads: unbounded concurrency caused 80% refusals and out-of-memory kills;
+- a smaller heap: −13% throughput.
+
+Full write-up: [docs/performance.md](docs/performance.md).
+
 <img src="docs/tracing-trace.png" alt="One purchase as a trace in Grafana: sale-service, Redis, Kafka, order-service, PostgreSQL" width="720">
 
 Prometheus scrapes both sale-service instances and order-service on their internal management ports every 5 s. Grafana loads the **StockRush — Flash Sale** dashboard automatically.

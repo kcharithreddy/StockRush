@@ -104,6 +104,13 @@ management:
     health:
       probes:
         enabled: true
+  observations:
+    enable:
+      # Spring Security records ~5 observations per request (filter chain before/after, authenticate, authorize,
+      # secured request) plus an event for every filter. Under a 20,000-buyer burst that was the largest single
+      # instrumentation cost; switching it off gave +4-13% throughput and 5-12% lower p95 (docs/performance.md).
+      # The checks themselves are unchanged; the request span still covers their time.
+      "[spring.security]": false
   tracing:
     sampling:
       # Share of requests traced: all of them by default; load tests lower it (TRACING_SAMPLING).

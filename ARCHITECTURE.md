@@ -638,3 +638,14 @@ OpenTelemetry through `spring-boot-starter-opentelemetry` (Micrometer Tracing wi
   - the `INSERT` span is in the same trace;
   - no user id or order token appears in any span.
 
+## 23. Performance findings
+
+Measured, not assumed. Details are in [docs/performance.md](docs/performance.md).
+
+- **Redis is not the bottleneck.** It runs under 10% CPU in a 20,000-buyer burst, at 12 µs per buy script. Stock-key sharding was dropped: one Redis executes commands on one thread anyway.
+- **sale-service is CPU-bound.** Per a Flight Recorder profile, instrumentation was the largest cost: Micrometer 17.5% and tracing 12.1% of samples, more than the app code. Spring Security's observations are off (`management.observations.enable."[spring.security]": false`, guarded by `ObservationConfigTest`). That gave +4–13% throughput and 5–12% lower p95 in every paired run.
+- **Keep Tomcat's bounded thread pool.** Virtual threads removed that bulkhead, which caused about 80% refusals and out-of-memory kills at the 512 MiB limit.
+- **Java 17 runtime stays.** Java 25 with compact object headers gave no throughput gain and used 30–40 MiB more.
+- **Heap stays at `MaxRAMPercentage=75`.** 60% saved 10–25 MiB but cost about 13% throughput.
+- **Memory headroom:** about 450 of 512 MiB at peak in a burst. Measure any per-request memory change against it.
+
