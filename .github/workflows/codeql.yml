@@ -37,7 +37,7 @@ jobs:
           (cd sale-service && ./mvnw -B -ntp -v)
           (cd order-service && ./mvnw -B -ntp -v)
 
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@v4
         with:
           languages: java-kotlin
           build-mode: manual
@@ -48,6 +48,6 @@ jobs:
           (cd sale-service && ./mvnw -B -ntp -DskipTests package)
           (cd order-service && ./mvnw -B -ntp -DskipTests package)
 
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4
         with:
           category: "/language:java-kotlin"
