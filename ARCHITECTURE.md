@@ -370,6 +370,7 @@ Rules in `infra/alerting/alerts.yml`, loaded by Prometheus and sent to Alertmana
 | `OrderEventsNotPublished` | winners keep getting `503 TRY_AGAIN` (Kafka unreachable) for 2 min | warning |
 | `BuyLatencyHigh` | buy p95 > 1 s for 5 min | warning |
 | `OrderConsumerLagging` | > 500 events behind on `order-created` for 2 min | warning |
+| `JvmHeapPressure` | an instance keeps > 90 % of its heap live after GC for 5 min (out-of-memory risk, §23) | warning |
 
 Every counter an alert relies on is registered at 0 when its service starts (`redis_high`/`redis_low`, and the four bounded dead-letter reasons). A counter that first appears already at 1 is invisible to `increase()`: a live drill showed the first dead-lettered event, and therefore the first oversell signal, would otherwise never alert. Alertmanager has no receiver configured (nothing to send to on a developer machine); `alertmanager.yml` explains how to add Slack, e-mail or PagerDuty. While a service is down its warnings are inhibited. Prometheus reads rules at startup: after editing them, `docker compose restart prometheus`.
 

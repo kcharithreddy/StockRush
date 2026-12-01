@@ -118,3 +118,28 @@ tests:
               description: "Reconciliation found Redis stock above total_stock minus held orders. Stop the sale (delete sale:{id}:window) and investigate before more units are sold."
               runbook: "ARCHITECTURE.md §10 Reconciliation"
 
+  - name: heap pressure alerts after five minutes above 90% live after GC, and a short spike does not
+    interval: 1m
+    input_series:
+      # sale-1: 95% live for good; sale-2: one minute at 95%, then back to 50%.
+      - series: 'jvm_gc_live_data_size_bytes{job="sale-service", instance="sale-1:9080"}'
+        values: "190 190 190 190 190 190 190 190"
+      - series: 'jvm_gc_max_data_size_bytes{job="sale-service", instance="sale-1:9080"}'
+        values: "200 200 200 200 200 200 200 200"
+      - series: 'jvm_gc_live_data_size_bytes{job="sale-service", instance="sale-2:9080"}'
+        values: "100 190 100 100 100 100 100 100"
+      - series: 'jvm_gc_max_data_size_bytes{job="sale-service", instance="sale-2:9080"}'
+        values: "200 200 200 200 200 200 200 200"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: JvmHeapPressure
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: JvmHeapPressure
+        exp_alerts:
+          - exp_labels: { severity: warning, job: sale-service, instance: "sale-1:9080" }
+            exp_annotations:
+              summary: "sale-1:9080 (sale-service) keeps over 90% of its heap live after GC"
+              description: "Out-of-memory risk. Check for a memory leak or a change in per-request memory before the next sale; raise mem_limit in docker-compose.yml only after measuring."
+              runbook: "docs/performance.md"
+
