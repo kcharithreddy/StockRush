@@ -85,6 +85,8 @@ Then open the shop page at **https://localhost:8443** (your browser trusts it on
 
 <img src="docs/shop-page.png" alt="The shop page after a successful buy: stock meter, order reserved, Pay button" width="360">
 
+Need more buyers to try the shop from several windows? `scripts/add-buyers.sh 10` makes sure `buyer1` … `buyer10` exist with the buyer role and the same `DEMO_USER_PASSWORD`. It is safe to run again.
+
 > Already ran StockRush before the shop page existed? Keycloak keeps its realm, so point the web login at the page once: `scripts/keycloak-web-client.sh`.
 
 The same with curl, as the demo users (`buyer1`, `buyer2`, `shopadmin`; password `DEMO_USER_PASSWORD` from `.env`):
