@@ -77,6 +77,19 @@ groups:
           summary: "p95 buy latency above 1 s for 5 minutes"
           runbook: "docs/loadtest-results.md"
 
+      # Live heap after garbage collection: what the service really needs, not garbage waiting to be collected.
+      # Near the maximum for minutes means the next burst can end in an out-of-memory kill (docs/performance.md:
+      # sale-service already peaks around 450 of its 512 MiB container limit in a flash-sale burst).
+      - alert: JvmHeapPressure
+        expr: max by (job, instance) (jvm_gc_live_data_size_bytes / jvm_gc_max_data_size_bytes) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} ({{ $labels.job }}) keeps over 90% of its heap live after GC"
+          description: "Out-of-memory risk. Check for a memory leak or a change in per-request memory before the next sale; raise mem_limit in docker-compose.yml only after measuring."
+          runbook: "docs/performance.md"
+
       - alert: OrderConsumerLagging
         expr: sum(kafka_consumer_fetch_manager_records_lag{topic="order-created"}) > 500
         for: 2m

@@ -85,6 +85,8 @@ Then open the shop page at **https://localhost:8443** (your browser trusts it on
 
 <img src="docs/shop-page.png" alt="The shop page after a successful buy: stock meter, order reserved, Pay button" width="360">
 
+Need more buyers to try the shop from several windows? `scripts/add-buyers.sh 10` makes sure `buyer1` … `buyer10` exist with the buyer role and the same `DEMO_USER_PASSWORD`. It is safe to run again.
+
 > Already ran StockRush before the shop page existed? Keycloak keeps its realm, so point the web login at the page once: `scripts/keycloak-web-client.sh`.
 
 The same with curl, as the demo users (`buyer1`, `buyer2`, `shopadmin`; password `DEMO_USER_PASSWORD` from `.env`):
@@ -107,7 +109,7 @@ Tokens last 5 minutes; run `scripts/token.sh` again when you get a 401.
 | http://localhost:3000 | Grafana (user `admin`, password `GRAFANA_ADMIN_PASSWORD` from `.env`) |
 | http://localhost:9090 | Prometheus |
 | http://localhost:3000/explore | Traces: Explore → **Tempo** (search, TraceQL, service graph) |
-| http://localhost:9093 | Alertmanager (alerts: oversell risk, service down, dead-lettered events, errors, latency, consumer lag) |
+| http://localhost:9093 | Alertmanager (alerts: oversell risk, service down, dead-lettered events, errors, latency, consumer lag, heap pressure) |
 | http://localhost:8180 | Keycloak (admin console: `admin` / `KEYCLOAK_ADMIN_PASSWORD` from `.env`) |
 
 The database schema comes from Flyway migrations in `infra/db/migration`, applied automatically by the one-shot `db-migrate` container on `docker compose up`; new migrations apply to an existing database without losing data. If you ran a version of this repo from before migrations existed, recreate the database once (`docker compose down -v`).
@@ -262,6 +264,13 @@ Everything — k6, Nginx, both JVMs, order-service, Redis, Kafka, PostgreSQL, Ke
 Every request gets an id from Nginx, returned as `X-Request-Id` and carried through both services and Kafka, so one purchase can be followed from the Nginx access log to the order being written; the services log JSON (Elastic Common Schema) in Docker.
 
 **Distributed tracing.** Every purchase is also one OpenTelemetry trace across both services, through Kafka. The trace covers the JWT check, the Redis scripts, the Kafka send, order processing and the database write. Traces are stored in Grafana Tempo, which also draws a live service graph. Traces carry no user ids or order tokens, and a test enforces it. Tracing 100% of a 20,000-buyer burst cost about 14% throughput, while 10% sampling cost nothing measurable; load-test mode uses 10%. Details, measurements and how to find a purchase: [docs/tracing.md](docs/tracing.md).
+
+**Performance work, measured before optimising.** Splitting the hot Redis key was the plan, but in a 20,000-buyer burst Redis used under 10% CPU (12 µs per buy script). The bottleneck was the Java service. A Flight Recorder profile showed that instrumentation (Micrometer and tracing) took more CPU than the buy logic, mostly Spring Security's per-filter observations. Switching those off gave +4–13% throughput and 5–12% lower p95, in every paired run. Three other ideas were measured and rejected:
+- Java 25: no gain and more memory;
+- virtual threads: unbounded concurrency caused 80% refusals and out-of-memory kills;
+- a smaller heap: −13% throughput.
+
+Full write-up: [docs/performance.md](docs/performance.md).
 
 <img src="docs/tracing-trace.png" alt="One purchase as a trace in Grafana: sale-service, Redis, Kafka, order-service, PostgreSQL" width="720">
 

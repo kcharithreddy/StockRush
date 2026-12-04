@@ -370,6 +370,7 @@ Rules in `infra/alerting/alerts.yml`, loaded by Prometheus and sent to Alertmana
 | `OrderEventsNotPublished` | winners keep getting `503 TRY_AGAIN` (Kafka unreachable) for 2 min | warning |
 | `BuyLatencyHigh` | buy p95 > 1 s for 5 min | warning |
 | `OrderConsumerLagging` | > 500 events behind on `order-created` for 2 min | warning |
+| `JvmHeapPressure` | an instance keeps > 90 % of its heap live after GC for 5 min (out-of-memory risk, §23) | warning |
 
 Every counter an alert relies on is registered at 0 when its service starts (`redis_high`/`redis_low`, and the four bounded dead-letter reasons). A counter that first appears already at 1 is invisible to `increase()`: a live drill showed the first dead-lettered event, and therefore the first oversell signal, would otherwise never alert. Alertmanager has no receiver configured (nothing to send to on a developer machine); `alertmanager.yml` explains how to add Slack, e-mail or PagerDuty. While a service is down its warnings are inhibited. Prometheus reads rules at startup: after editing them, `docker compose restart prometheus`.
 
@@ -637,4 +638,15 @@ OpenTelemetry through `spring-boot-starter-opentelemetry` (Micrometer Tracing wi
   - the process span is a child of the producer span;
   - the `INSERT` span is in the same trace;
   - no user id or order token appears in any span.
+
+## 23. Performance findings
+
+Measured, not assumed. Details are in [docs/performance.md](docs/performance.md).
+
+- **Redis is not the bottleneck.** It runs under 10% CPU in a 20,000-buyer burst, at 12 µs per buy script. Stock-key sharding was dropped: one Redis executes commands on one thread anyway.
+- **sale-service is CPU-bound.** Per a Flight Recorder profile, instrumentation was the largest cost: Micrometer 17.5% and tracing 12.1% of samples, more than the app code. Spring Security's observations are off (`management.observations.enable."[spring.security]": false`, guarded by `ObservationConfigTest`). That gave +4–13% throughput and 5–12% lower p95 in every paired run.
+- **Keep Tomcat's bounded thread pool.** Virtual threads removed that bulkhead, which caused about 80% refusals and out-of-memory kills at the 512 MiB limit.
+- **Java 17 runtime stays.** Java 25 with compact object headers gave no throughput gain and used 30–40 MiB more.
+- **Heap stays at `MaxRAMPercentage=75`.** 60% saved 10–25 MiB but cost about 13% throughput.
+- **Memory headroom:** about 450 of 512 MiB at peak in a burst. Measure any per-request memory change against it.
 
