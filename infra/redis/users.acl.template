@@ -12,3 +12,5 @@
 user default on >${REDIS_PASSWORD} ~* &* +@all
 user sale-service on >${REDIS_SALE_PASSWORD} resetchannels ~sale:* ~rl:* -@all +@connection +info +time +get +incr +decr +expire +sismember +sadd +srem +smembers +zadd +zrank +zpopmin +eval +evalsha +script|load +script|exists
 user order-service on >${REDIS_ORDER_PASSWORD} resetchannels ~sale:* -@all +@connection +info +get +set +incr +del +sadd +srem
+# stream-service (live stock for shop pages): read the stock and nothing else.
+user stream-service on >${REDIS_STREAM_PASSWORD} resetchannels ~sale:*:stock -@all +@connection +info +get

@@ -21,3 +21,8 @@ scrape_configs:
     metrics_path: /actuator/prometheus
     static_configs:
       - targets: ["order-service:9091"]
+
+  - job_name: stream-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["stream-service:9082"]

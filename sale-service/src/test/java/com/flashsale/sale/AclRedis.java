@@ -25,6 +25,7 @@ public final class AclRedis {
             .withEnv("REDIS_PASSWORD", ADMIN_PASSWORD)
             .withEnv("REDIS_SALE_PASSWORD", SERVICE_PASSWORD)
             .withEnv("REDIS_ORDER_PASSWORD", SERVICE_PASSWORD)
+            .withEnv("REDIS_STREAM_PASSWORD", SERVICE_PASSWORD)
             .withCommand("sh", "/etc/redis/start.sh")
             .withExposedPorts(6379)
             .waitingFor(Wait.forLogMessage(".*Ready to accept connections.*", 1));

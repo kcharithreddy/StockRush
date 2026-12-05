@@ -181,18 +181,48 @@ async function refreshStock() {
   try {
     const res = await fetch(`/sales/${SALE}/stock`, { credentials: "omit", cache: "no-store" });
     if (res.ok) {
-      stock = (await res.json()).stock;
-      totalStock = Math.max(totalStock, stock);
+      showStock((await res.json()).stock);
+      return;
     }
   } catch { /* keep the last value; try again on the next tick */ }
   render();
 }
 
+function showStock(value) {
+  stock = value;
+  totalStock = Math.max(totalStock, stock);
+  render();
+}
+
+/** Fallback when live updates are unavailable: ask every 2 s while the page is visible. */
 async function pollStock() {
   for (;;) {
     if (!document.hidden) await refreshStock();
     await sleep(2000);
   }
+}
+
+/**
+ * Live stock: the server pushes the stock whenever it changes (Server-Sent Events), so an open page costs one
+ * connection instead of a request every 2 s. The browser reconnects on its own after a network blip. If the stream
+ * is refused (the server or Nginx is at its limit) or keeps failing, the page falls back to polling.
+ */
+function watchStock() {
+  if (!("EventSource" in window)) return pollStock();
+  const stream = new EventSource(`/sales/${SALE}/stock/stream`);
+  let failures = 0;
+  stream.addEventListener("stock", (e) => {
+    failures = 0;
+    showStock(JSON.parse(e.data).stock);
+  });
+  stream.onerror = () => {
+    failures++;
+    // CLOSED: refused outright (e.g. 503 or 429), no automatic retry. Otherwise give reconnecting three tries.
+    if (stream.readyState === EventSource.CLOSED || failures >= 3) {
+      stream.close();
+      pollStock();
+    }
+  };
 }
 
 // ---------- buying ----------
@@ -371,7 +401,7 @@ async function main() {
     if (!session.roles.includes("buyer")) say("This account is not a buyer, so it cannot buy.", "warn");
   }
   render();
-  pollStock();
+  watchStock();
 }
 
 main();

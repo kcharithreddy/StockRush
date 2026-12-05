@@ -63,7 +63,7 @@ flowchart LR
 | **PostgreSQL** | Source of truth for orders. |
 | **Prometheus + Grafana** | Metrics and the provisioned dashboard above. |
 
-Tech: Java 17, Spring Boot 4.2, Spring Security (OAuth2 resource server), Keycloak 26, Redis 7.4, Kafka 3.8 (KRaft), PostgreSQL 16, Nginx 1.27, Docker Compose, k6, Micrometer, OpenTelemetry, Grafana Tempo 2.8, Prometheus 3.5, Grafana 12.
+Tech: Java 17, Spring Boot 4.2, Spring Security (OAuth2 resource server), Keycloak 26, Redis 7.4, Kafka 3.8 (KRaft), PostgreSQL 16, Nginx 1.27, Docker Compose, k6, Spring WebFlux (Server-Sent Events), Micrometer, OpenTelemetry, Grafana Tempo 2.8, Prometheus 3.5, Grafana 12.
 
 ## Run it
 
@@ -212,6 +212,14 @@ A user whose order expires stays in the buyers set and cannot buy again in that 
 ### Waiting room (optional, per sale)
 
 A sale can be sold through a virtual waiting room (demo: sale 2). Buyers `POST /sales/{id}/queue`, poll `GET /sales/{id}/queue` until it says `ADMITTED`, then buy. People who join before the sale opens are shuffled (a lottery, so speed and bots gain nothing); later arrivals queue in order. Every second the next batch is admitted; a buy from anyone not admitted gets `403 NOT_ADMITTED`, checked inside the same atomic Lua script as the stock decrement. In the load test, 200 bots calling buy directly were all refused while exactly 100 of 2,000 queued buyers won. Details: ARCHITECTURE.md §18.
+
+### Live stock updates, in their own service
+
+The shop page shows the stock the moment it changes. Each open page holds one Server-Sent Events connection instead of polling every 2 seconds. Delivery takes 100–300 ms, and every one of 2,000 viewers saw every one of 10 changes.
+
+The streams run in a separate **stream-service** (Spring WebFlux): one Redis read per watched sale every 200 ms, however many people watch. That separation came from a failed test. With the streams inside sale-service, 2,000 viewers plus a 20,000-buyer burst ran sale-service out of memory and **stopped all buying** (0 winners). As a bulkhead with its own memory limit, the same test sold exactly 100 units with 0 errors, and stream-service stayed at 66% of its memory.
+
+Each instance's cap of 2,000 streams is set from measured memory (about 40 KB per stream, much of it kernel TCP buffers). Beyond the cap a page gets `503` and polls; if the service is down, pages poll too. Details and every measurement: [docs/live-stock.md](docs/live-stock.md).
 
 ## Failure scenarios
 

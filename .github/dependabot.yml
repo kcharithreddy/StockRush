@@ -20,6 +20,19 @@ updates:
       - dependency-name: "org.apache.maven.wrapper:maven-wrapper"
 
   - package-ecosystem: maven
+    directory: /stream-service
+    schedule:
+      interval: weekly
+    groups:
+      spring:
+        patterns: ["org.springframework*"]
+    ignore:
+      - dependency-name: "org.springframework.boot:*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "org.apache.maven:apache-maven"
+      - dependency-name: "org.apache.maven.wrapper:maven-wrapper"
+
+  - package-ecosystem: maven
     directory: /order-service
     schedule:
       interval: weekly

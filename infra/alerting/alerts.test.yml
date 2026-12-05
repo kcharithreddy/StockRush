@@ -143,3 +143,24 @@ tests:
               description: "Out-of-memory risk. Check for a memory leak or a change in per-request memory before the next sale; raise mem_limit in docker-compose.yml only after measuring."
               runbook: "docs/performance.md"
 
+  - name: live stock down is a warning after two minutes, and is not the critical ServiceDown
+    interval: 30s
+    input_series:
+      - series: 'up{job="stream-service", instance="stream-service:9082"}'
+        values: "1 1 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: LiveStockDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: LiveStockDown
+        exp_alerts:
+          - exp_labels: { severity: warning, job: stream-service, instance: "stream-service:9082" }
+            exp_annotations:
+              summary: "stream-service is down: shop pages fell back to polling the stock"
+              description: "Buying is unaffected. Every open page now asks for the stock every 2 s instead of being told; check the container's memory (docs/live-stock.md)."
+              runbook: "docs/live-stock.md"
+      - eval_time: 4m
+        alertname: ServiceDown
+        exp_alerts: []
+

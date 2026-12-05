@@ -1,0 +1,47 @@
+server:
+  port: ${PORT:8082}
+  shutdown: graceful
+
+spring:
+  application:
+    name: stream-service
+  lifecycle:
+    timeout-per-shutdown-phase: 5s
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+      # This service's own Redis user (infra/redis/users.acl.template): GET on sale:*:stock and nothing else.
+      username: stream-service
+      password: ${REDIS_STREAM_PASSWORD}
+      timeout: 1s
+      connect-timeout: 1s
+
+flashsale:
+  stock-stream:
+    # Measured, not guessed (docs/live-stock.md): each open stream costs about 40 KB of container memory, much of it
+    # the kernel's TCP buffers. 2,000 streams peak at ~250 MiB, and ~305 MiB while a 20,000-buyer burst changes the
+    # stock: inside the 384 MiB limit with headroom. At 4,000 streams a 256 MiB container ran out of memory. Beyond the cap viewers get 503 and their pages poll instead. Scale out for more.
+    max-subscribers: ${STOCK_STREAM_MAX_SUBSCRIBERS:2000}
+    max-sales: 100
+    poll-interval: 200ms
+    heartbeat: 15s
+    timeout: 30m
+
+management:
+  # Health and metrics on a separate port that is never published outside the Docker network.
+  server:
+    port: ${MANAGEMENT_PORT:9082}
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  observations:
+    enable:
+      # Every request here is a stream lasting up to 30 minutes; as HTTP request timings they would be meaningless.
+      # flashsale.stock.streams counts open streams instead.
+      "[http.server.requests]": false

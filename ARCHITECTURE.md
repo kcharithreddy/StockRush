@@ -56,6 +56,8 @@ Nginx :8080  ── per-IP rate limit on buy, round-robin; routes only /sales/* 
                 ▼
         PostgreSQL :5432  (source of truth for orders)
 
+stream-service (separate, a bulkhead): live stock for shop pages over Server-Sent Events at
+/sales/{id}/stock/stream; reads Redis only, so viewers can never take memory from sale-service (§24)
 Keycloak :8180 issues the users' access tokens (realm stockrush); both services verify them
 Prometheus :9090 scrapes sale-1, sale-2 (:9080) and order-service (:9091) at /actuator/prometheus
 (management ports, never published outside the Docker network)
@@ -92,6 +94,7 @@ flash-sale-system/
 ├── sale-service/            # Spring Boot app, package com.flashsale.sale
 │   ├── Dockerfile
 │   └── src/main/resources/scripts/buy.lua
+├── stream-service/          # Spring WebFlux app: live stock (Server-Sent Events), package com.flashsale.stream
 ├── order-service/           # Spring Boot app, package com.flashsale.order
 │   └── Dockerfile
 ├── web/                     # the shop page: index.html, app.js, app.css (static, no build step; served by Nginx)
@@ -649,4 +652,25 @@ Measured, not assumed. Details are in [docs/performance.md](docs/performance.md)
 - **Java 17 runtime stays.** Java 25 with compact object headers gave no throughput gain and used 30–40 MiB more.
 - **Heap stays at `MaxRAMPercentage=75`.** 60% saved 10–25 MiB but cost about 13% throughput.
 - **Memory headroom:** about 450 of 512 MiB at peak in a burst. Measure any per-request memory change against it.
+
+## 24. Live stock (stream-service)
+
+`GET /sales/{id}/stock/stream` (public, `text/event-stream`) sends an event `stock` with `{"stock":n}` at once and on every change, plus a keep-alive comment every 15 s. Streams end after 30 minutes, and browsers reconnect by themselves. The shop page uses `EventSource` and falls back to polling `GET /sales/{id}/stock` when a stream is refused or keeps failing. Full write-up: [docs/live-stock.md](docs/live-stock.md).
+
+- **A separate service (bulkhead).** Served from sale-service, 2,000 viewers plus a buy burst ran it out of memory and stopped all buying. stream-service is Spring WebFlux on Netty, with its own container and memory limit (384 MiB, a serial GC, a 50% heap and capped direct memory). It talks only to Redis.
+- **Fan-out.** There is one shared feed per watched sale (`Flux.interval` → Redis `GET` → `distinctUntilChanged` → `replay(1).refCount()`). It starts with the first viewer and stops with the last, so Redis sees one read per sale per 200 ms per instance. All streams share one heartbeat timer, which also counts their 30-minute limit.
+- **Limits:**
+  - 2,000 streams per instance (`STOCK_STREAM_MAX_SUBSCRIBERS`), set from measured memory: about 40 KB per stream, much of it kernel TCP buffers.
+  - 100 distinct sales per instance, so arbitrary sale ids cannot multiply Redis reads.
+  - 20 open streams per IP at Nginx (`infra/nginx-streamlimit.conf`; off in load-test mode).
+
+  Over a limit the answer is `503` (or `429` at Nginx), and the page polls.
+- **Redis user `stream-service`:** `GET` on `sale:*:stock` only (`infra/redis/users.acl.template`); `StockStreamTest` checks that everything else is refused.
+- **Nginx:** the `stream_api` upstream, with `proxy_buffering off` and a 1 h read timeout on the stream location. Nginx does not wait for stream-service at startup, so buying works without it.
+- **Monitoring:** HTTP request observations are off in this service, because a 30-minute stream would wreck latency percentiles. `flashsale.stock.streams` and `flashsale.stock.feeds` gauges feed the **Live stock viewers** Grafana panel. `LiveStockDown` is a warning, not critical: pages poll and buying is unaffected.
+- **Measured:**
+  - 2,000 viewers × 10 changes: 20,000 / 20,000 delivered in 100–550 ms.
+  - 3,000 viewers: 2,000 streamed, 1,000 got `503`, no kill.
+  - 2,000 viewers during a 20,000-buyer burst: 100 winners, 0 errors; stream-service at 66% of its memory.
+  - Browser: a change appeared in 384 ms; 0 polls over 8 s; fallback to polling in 2.8 s with the service stopped.
 

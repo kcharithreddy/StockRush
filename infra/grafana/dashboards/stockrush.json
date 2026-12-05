@@ -1,6 +1,6 @@
 {
   "uid": "stockrush",
-  "title": "StockRush \u2014 Flash Sale",
+  "title": "StockRush — Flash Sale",
   "tags": [
     "stockrush"
   ],
@@ -613,6 +613,56 @@
         "graphMode": "none",
         "textMode": "value_and_name",
         "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 11,
+      "title": "Live stock viewers",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Open live-stock streams (Server-Sent Events) served by stream-service. Each instance accepts up to 2,000; beyond that pages poll instead (docs/live-stock.md).",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(flashsale_stock_streams{job=\"stream-service\"}) or vector(0)",
+          "legendFormat": "open streams",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
       }
     }
   ],
