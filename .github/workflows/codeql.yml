@@ -37,7 +37,7 @@ jobs:
           # Three tries: the wrapper itself does not retry a failed download.
           for attempt in 1 2 3; do (cd sale-service && ./mvnw -B -ntp -v) && exit 0; echo "retrying in 10 s"; sleep 10; done; exit 1
 
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@v4
         with:
           languages: java-kotlin
           build-mode: manual
@@ -49,6 +49,6 @@ jobs:
           (cd order-service && ./mvnw -B -ntp -DskipTests package)
           (cd stream-service && ./mvnw -B -ntp -DskipTests package)
 
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4
         with:
           category: "/language:java-kotlin"
