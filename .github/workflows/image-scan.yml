@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [sale-service, order-service]
+        service: [sale-service, order-service, stream-service]
     env:
       IMAGE: stockrush/${{ matrix.service }}:ci
       TRIVY: aquasec/trivy:0.64.1

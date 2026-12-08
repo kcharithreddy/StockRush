@@ -103,6 +103,7 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
       REDIS_SALE_PASSWORD: ${REDIS_SALE_PASSWORD:?set REDIS_SALE_PASSWORD in .env}
       REDIS_ORDER_PASSWORD: ${REDIS_ORDER_PASSWORD:?set REDIS_ORDER_PASSWORD in .env}
+      REDIS_STREAM_PASSWORD: ${REDIS_STREAM_PASSWORD:?set REDIS_STREAM_PASSWORD in .env}
       # Lets `docker compose exec redis redis-cli` log in as the operator (default) user.
       REDISCLI_AUTH: ${REDIS_PASSWORD}
     ports:
@@ -188,6 +189,33 @@ services:
     <<: *sale-service
     pull_policy: never
 
+  # Live stock for shop pages (Server-Sent Events). A service of its own on purpose: with the streams inside
+  # sale-service, 2,000 viewers plus a buy burst ran sale-service out of memory and stopped all buying
+  # (docs/live-stock.md). Here a crowd of viewers can only exhaust this container; pages then fall back to polling.
+  stream-service:
+    <<: *app-hardening
+    build: ./stream-service
+    image: stockrush/stream-service:local
+    mem_limit: 384m
+    environment:
+      PORT: "8080"
+      MANAGEMENT_PORT: "9082"
+      REDIS_HOST: redis
+      REDIS_STREAM_PASSWORD: ${REDIS_STREAM_PASSWORD:?set REDIS_STREAM_PASSWORD in .env}
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+      # Explicit budgets inside 384 MiB: half for the heap, a cap on Netty's off-heap buffers (which otherwise may grow
+      # as large as the heap), and the serial collector, which suits a small heap and returns unused memory.
+      JAVA_TOOL_OPTIONS: "-XX:+UseSerialGC -XX:MaxRAMPercentage=50 -XX:MaxDirectMemorySize=48m -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/urandom"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9082/actuator/health/readiness"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+
   order-service:
     <<: *app-hardening
     build: ./order-service
@@ -242,6 +270,7 @@ services:
     volumes:
       - ./infra/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./infra/nginx-ratelimit.conf:/etc/nginx/ratelimit.conf:ro
+      - ./infra/nginx-streamlimit.conf:/etc/nginx/streamlimit.conf:ro
       - ./infra/tls:/etc/nginx/tls:ro
       - ./web:/usr/share/nginx/html:ro   # the shop page
     depends_on:

@@ -45,6 +45,17 @@ groups:
           description: "Prometheus has not been able to scrape it for a minute. Nginx routes around one sale instance; order-service has no replica."
           runbook: "ARCHITECTURE.md §3"
 
+      # Not critical: buying does not depend on it, and shop pages fall back to polling.
+      - alert: LiveStockDown
+        expr: up{job="stream-service"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "stream-service is down: shop pages fell back to polling the stock"
+          description: "Buying is unaffected. Every open page now asks for the stock every 2 s instead of being told; check the container's memory (docs/live-stock.md)."
+          runbook: "docs/live-stock.md"
+
       - alert: HighServerErrorRate
         expr: |
           sum by (job) (rate(http_server_requests_seconds_count{status=~"5..", uri!~"/actuator.*"}[5m]))

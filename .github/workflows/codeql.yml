@@ -34,8 +34,8 @@ jobs:
       # wrapper's download fails, which only shows when the Maven cache misses (for example after a pom change).
       - name: Download Maven
         run: |
-          (cd sale-service && ./mvnw -B -ntp -v)
-          (cd order-service && ./mvnw -B -ntp -v)
+          # Three tries: the wrapper itself does not retry a failed download.
+          for attempt in 1 2 3; do (cd sale-service && ./mvnw -B -ntp -v) && exit 0; echo "retrying in 10 s"; sleep 10; done; exit 1
 
       - uses: github/codeql-action/init@v3
         with:
@@ -47,6 +47,7 @@ jobs:
         run: |
           (cd sale-service && ./mvnw -B -ntp -DskipTests package)
           (cd order-service && ./mvnw -B -ntp -DskipTests package)
+          (cd stream-service && ./mvnw -B -ntp -DskipTests package)
 
       - uses: github/codeql-action/analyze@v3
         with:

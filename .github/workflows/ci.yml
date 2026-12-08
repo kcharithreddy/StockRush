@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [sale-service, order-service]
+        service: [sale-service, order-service, stream-service]
     defaults:
       run:
         working-directory: ${{ matrix.service }}
@@ -35,6 +35,11 @@ jobs:
           java-version: "17"
           cache: maven
           cache-dependency-path: ${{ matrix.service }}/pom.xml
+
+      # The wrapper fetches Maven once, without retrying: a network blip to Maven Central then fails the job before any
+      # code is built. Fetch it first, with three tries.
+      - name: Download Maven
+        run: for attempt in 1 2 3; do ./mvnw -B -ntp -v && exit 0; echo "Maven download failed, retrying in 10 s"; sleep 10; done; exit 1
 
       # Unit tests plus Testcontainers integration tests (Docker is available on GitHub runners).
       - name: Build and test
@@ -88,12 +93,13 @@ jobs:
           NGINX=$(grep -oE 'nginx:[0-9][^ "]*' docker-compose.yml | head -1)
           # The upstreams resolve through Docker DNS, so check on a network where those names exist.
           docker network create stockrush-ci
-          for name in sale-1 sale-2 order-service; do
+          for name in sale-1 sale-2 order-service stream-service; do
             docker run -d --rm --network stockrush-ci --name "$name" busybox sleep 120
           done
           docker run --rm --network stockrush-ci \
             -v "$PWD/infra/nginx.conf:/etc/nginx/nginx.conf:ro" \
             -v "$PWD/infra/nginx-ratelimit.conf:/etc/nginx/ratelimit.conf:ro" \
+            -v "$PWD/infra/nginx-streamlimit.conf:/etc/nginx/streamlimit.conf:ro" \
             -v "$PWD/infra/tls:/etc/nginx/tls:ro" \
             "$NGINX" nginx -t
 
