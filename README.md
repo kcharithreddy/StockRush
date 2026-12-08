@@ -63,7 +63,7 @@ flowchart LR
 | **PostgreSQL** | Source of truth for orders. |
 | **Prometheus + Grafana** | Metrics and the provisioned dashboard above. |
 
-Tech: Java 17, Spring Boot 4.2, Spring Security (OAuth2 resource server), Keycloak 26, Redis 7.4, Kafka 3.8 (KRaft), PostgreSQL 16, Nginx 1.27, Docker Compose, k6, Spring WebFlux (Server-Sent Events), Micrometer, OpenTelemetry, Grafana Tempo 2.8, Prometheus 3.5, Grafana 12.
+Tech: Java 17, Spring Boot 4.2, Spring Security (OAuth2 resource server), Keycloak 26, Redis 7.4, Kafka 3.8 (KRaft), PostgreSQL 16, Nginx 1.27, Docker Compose, k6, Spring WebFlux (Server-Sent Events), TLA+ / TLC (model checking), Micrometer, OpenTelemetry, Grafana Tempo 2.8, Prometheus 3.5, Grafana 12.
 
 ## Run it
 
@@ -220,6 +220,12 @@ The shop page shows the stock the moment it changes. Each open page holds one Se
 The streams run in a separate **stream-service** (Spring WebFlux): one Redis read per watched sale every 200 ms, however many people watch. That separation came from a failed test. With the streams inside sale-service, 2,000 viewers plus a 20,000-buyer burst ran sale-service out of memory and **stopped all buying** (0 winners). As a bulkhead with its own memory limit, the same test sold exactly 100 units with 0 errors, and stream-service stayed at 66% of its memory.
 
 Each instance's cap of 2,000 streams is set from measured memory (about 40 KB per stream, much of it kernel TCP buffers). Beyond the cap a page gets `503` and polls; if the service is down, pages poll too. Details and every measurement: [docs/live-stock.md](docs/live-stock.md).
+
+### Proven by model checking (TLA+)
+
+Beyond tests, the buy protocol is **model-checked**. [`specs/StockRush.tla`](specs/StockRush.tla) describes it step by step: reservation, the Kafka send with failures, timeouts and late outcomes, compensation, duplicate deliveries, payment, payment timeouts and crashes. The TLC model checker explores **every** possible interleaving for a small sale (25,401 states for 4 buyers and 3 units) and finds no oversell, no unit created from nothing, nobody with two units, and every buyer told "won" gets an order.
+
+**It found a real bug the tests could not.** Warm-up overwrote live stock with "total minus orders already in PostgreSQL", which misses winners whose orders are still in Kafka. A warm-up during a live sale could therefore sell 3 orders for 2 units. Warm-up now never overwrites existing stock, a regression test replays the counterexample, and CI re-checks the model on every pull request. Details: [docs/formal-model.md](docs/formal-model.md).
 
 ## Failure scenarios
 

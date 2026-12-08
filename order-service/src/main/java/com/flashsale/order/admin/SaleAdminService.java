@@ -34,6 +34,11 @@ public class SaleAdminService {
     /**
      * Loads the sale into Redis: stock = total_stock − orders still holding a unit
      * (PENDING_PAYMENT or PAID), plus the active window "startMillis,endMillis".
+     *
+     * <p>The stock is only set when Redis has none (SET NX). Overwriting live stock would count only the orders
+     * already in PostgreSQL and miss the winners whose events are still in Kafka: the TLA+ model found that a
+     * warm-up during a live sale then oversells (specs/StockRush.tla, docs/formal-model.md). Window and waiting
+     * room are still (re)applied, so warm-up stays safe to run at any time. Reset deletes the stock first.
      */
     @Transactional(readOnly = true)
     public WarmupResponse warmup(long saleId) {
@@ -42,7 +47,11 @@ public class SaleAdminService {
                 EnumSet.of(OrderStatus.PENDING_PAYMENT, OrderStatus.PAID));
         long stock = Math.max(0, sale.getTotalStock() - held);
 
-        redis.opsForValue().set(RedisKeys.stock(saleId), Long.toString(stock));
+        if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(RedisKeys.stock(saleId), Long.toString(stock)))) {
+            String current = redis.opsForValue().get(RedisKeys.stock(saleId));
+            stock = current == null ? stock : Long.parseLong(current);
+            log.info("Sale {} already has stock in Redis ({}); warm-up leaves it unchanged", saleId, stock);
+        }
         redis.opsForValue().set(RedisKeys.window(saleId),
                 sale.getStartsAt().toEpochMilli() + "," + sale.getEndsAt().toEpochMilli());
         if (sale.hasWaitingRoom()) {

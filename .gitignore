@@ -26,3 +26,7 @@ buildNumber.properties
 
 # Local TLS material (scripts/dev-cert.sh)
 infra/tls/
+
+# TLC output (model checker runs in specs/)
+specs/states/
+specs/*_TTrace_*
