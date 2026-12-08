@@ -121,3 +121,37 @@ jobs:
           grep -q "connect-src 'self' $origin;" infra/nginx.conf || { echo "infra/nginx.conf connect-src does not allow $origin"; exit 1; }
           # Only same-origin scripts and styles: no http(s) URLs in src= or href= attributes.
           if grep -nE '(src|href)="https?://' web/index.html; then echo "web/index.html loads something from another origin"; exit 1; fi
+
+  model:
+    name: Model-check the buy protocol (TLA+)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      # TLA+ tools 1.7.4 (TLC 2.19): a fixed release, pinned by checksum.
+      - name: Download TLC
+        run: |
+          curl -fsSL --retry 3 -o tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  tla2tools.jar" | sha256sum -c -
+      # Every interleaving of the buy protocol for a small sale: no oversell, no unit created, one unit per buyer,
+      # and every buyer told 202 gets an order (specs/StockRush.tla, docs/formal-model.md).
+      - name: The system as built has no violation
+        working-directory: specs
+        run: java -cp ../tla2tools.jar tlc2.TLC -deadlock -workers auto -metadir /tmp/tlc -config StockRush.cfg StockRush.tla
+      # The model must still be able to fail: both known-bad variants must produce a counterexample.
+      - name: Known-bad variants are caught
+        working-directory: specs
+        run: |
+          for cfg in StockRush_OldWarmup.cfg StockRush_PowerLoss.cfg; do
+            if java -cp ../tla2tools.jar tlc2.TLC -deadlock -workers auto -metadir /tmp/tlc -config "$cfg" StockRush.tla > /tmp/tlc.out 2>&1; then
+              echo "$cfg: TLC found no violation, but this variant is known to oversell"; cat /tmp/tlc.out; exit 1
+            fi
+            grep -q "is violated" /tmp/tlc.out || { echo "$cfg: TLC failed for another reason"; cat /tmp/tlc.out; exit 1; }
+            echo "$cfg: counterexample found, as expected"
+          done

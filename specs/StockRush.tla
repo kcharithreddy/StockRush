@@ -16,7 +16,7 @@ EXTENDS Naturals, FiniteSets
 CONSTANTS
     Users,               \* buyers in the model, e.g. {u1, u2, u3}
     Total,               \* units in the sale
-    WarmupDuringSale,    \* TRUE: an admin may re-run warm-up while the sale is live
+    WarmupOverwritesStock, \* TRUE: warm-up as first written (stock := Total - held orders); FALSE: as fixed
     RedisMayLoseWrites   \* TRUE: Redis may lose an acknowledged write (host power loss, appendfsync everysec)
 
 VARIABLES
@@ -124,10 +124,14 @@ CrashBeforeRestore(u) ==
     /\ restoreDue' = restoreDue \ {u}
     /\ UNCHANGED <<stock, buyers, attempt, kafka, orders>>
 
-\* Warm-up as it was: stock := Total - (held orders in PostgreSQL), at any time, also during a live sale.
-WarmupNow ==
-    /\ WarmupDuringSale
-    /\ stock' = IF Total > Cardinality(Held) THEN Total - Cardinality(Held) ELSE 0
+\* An admin runs warm-up, at any moment, also during a live sale.
+\* As first written it overwrote the stock with Total - (orders already in PostgreSQL), which misses winners whose
+\* events are still in Kafka: TLC finds an oversell (StockRush_OldWarmup.cfg). As fixed (SaleAdminService), it only
+\* sets stock that Redis does not have yet (SET NX), so live stock is left alone.
+Warmup ==
+    /\ stock' = IF WarmupOverwritesStock
+                    THEN (IF Total > Cardinality(Held) THEN Total - Cardinality(Held) ELSE 0)
+                    ELSE stock
     /\ UNCHANGED <<buyers, attempt, kafka, orders, restoreDue>>
 
 \* Host power loss: a reservation Redis had acknowledged never reached its append-only file.
@@ -143,7 +147,7 @@ Next ==
           \/ Reserve(u) \/ SendAcked(u) \/ SendFailed(u) \/ SendTimedOut(u)
           \/ LateSuccess(u) \/ LateFailure(u) \/ Consume(u) \/ Pay(u) \/ Cancel(u)
           \/ RestoreUnit(u) \/ CrashBeforeRestore(u) \/ LoseReservation(u)
-    \/ WarmupNow
+    \/ Warmup
 
 \* order-service keeps consuming: an event on order-created is eventually written.
 Spec == Init /\ [][Next]_vars /\ \A u \in Users : WF_vars(Consume(u))

@@ -100,6 +100,7 @@ flash-sale-system/
 ├── web/                     # the shop page: index.html, app.js, app.css (static, no build step; served by Nginx)
 ├── scripts/                 # dev-cert.sh, token.sh, keycloak-web-client.sh
 ├── infra/tempo/tempo.yaml    # Grafana Tempo: trace storage + service-graph metrics (§22)
+├── specs/StockRush.tla       # TLA+ model of the buy protocol, checked by TLC in CI (§25)
 ├── chaos/run.sh             # chaos tests: kill a component mid-sale, then check the invariants (§21)
 ├── docker-compose.loadtest.yml  # override: per-IP limit off for k6
 ├── loadtest/
@@ -239,7 +240,7 @@ A token is accepted only if all of these hold: valid RS256 signature from the re
 | :---- | :---- |
 | `GET /orders/{token}` | `{"status": "PENDING_PAYMENT" | "PAID" | "CANCELLED" | "PROCESSING"}` — PROCESSING if the caller has no such order (yet) |
 | `POST /orders/{token}/pay` | `UPDATE ... SET status='PAID' WHERE order_token=? AND user_id=? AND status='PENDING_PAYMENT'`; 200 `{"status":"PAID"}` if 1 row, else 409 `{"status":"NOT_PAYABLE"}` |
-| `POST /admin/sales/{id}/warmup` | stock in Redis = total_stock − count(orders PENDING_PAYMENT or PAID); sets `window`; returns `{"saleId","stock"}` |
+| `POST /admin/sales/{id}/warmup` | if Redis has no stock for the sale: stock = total_stock − count(orders PENDING_PAYMENT or PAID) (`SET NX`; live stock is never overwritten, §25); sets `window` and the waiting room; returns `{"saleId","stock"}` with the stock now in Redis |
 | `GET /admin/assistant/facts` | the aggregate snapshot the ops assistant would send (§20); no AI call |
 | `POST /admin/assistant/summary` | AI-written status report: 200 `{"summary","model","sentToModel"}`; 503 `ASSISTANT_DISABLED` without a key; 429 `TOO_SOON` (+`Retry-After`) within 30 s of the last call; 502 `AI_UNAVAILABLE` with only the provider's status and error code |
 | `POST /admin/sales/{id}/reset` | TEST ONLY: delete the sale's orders, delete `stock` and `buyers` keys, then warm-up. Exists only when `RESET_ENABLED=true`; otherwise 404 |
@@ -673,4 +674,27 @@ Measured, not assumed. Details are in [docs/performance.md](docs/performance.md)
   - 3,000 viewers: 2,000 streamed, 1,000 got `503`, no kill.
   - 2,000 viewers during a 20,000-buyer burst: 100 winners, 0 errors; stream-service at 66% of its memory.
   - Browser: a change appeared in 384 ms; 0 polls over 8 s; fallback to polling in 2.8 s with the service stopped.
+
+## 25. Formal model (TLA+)
+
+`specs/StockRush.tla` models the buy protocol step by step from the code:
+- the `buy.lua` reservation;
+- the Kafka send: acknowledged, failed, or timed out and then succeeding or failing late;
+- compensation;
+- the idempotent consumer, including redelivery;
+- payment, and the payment timeout, including a crash between the cancel and returning the unit;
+- warm-up, which an admin may run at any moment.
+
+The TLC model checker explores every interleaving for a small sale and checks four properties:
+- `NoOversell`;
+- `UnitsNeverCreated` (stronger);
+- `OneUnitPerBuyer`;
+- the liveness property `WinnersGetOrders`.
+
+Results:
+- **The system as built: no violation.** 1,483 states for 3 buyers and 2 units; 25,401 states for 4 buyers and 3 units.
+- **Found a real bug.** Warm-up used to overwrite live stock with `total − held orders in PostgreSQL`. That misses winners whose events are still in Kafka, so a warm-up during a live sale oversold (a 5-step counterexample: 3 orders for 2 units). Warm-up now sets stock only when Redis has none (`SET NX`). `WarmupTest` replays the counterexample against the real code.
+- **Confirms the known limit:** a host power loss losing an acknowledged Redis write can oversell (`StockRush_PowerLoss.cfg`). Reconciliation reports it as `redis_high`.
+
+CI (job "Model-check the buy protocol") runs TLC 2.19 (TLA+ tools 1.7.4, pinned by SHA-256) on every pull request. The system as built must pass, and both known-bad configurations must still produce a counterexample, so the model can never become vacuous. Details: [docs/formal-model.md](docs/formal-model.md).
 
