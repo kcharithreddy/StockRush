@@ -36,6 +36,11 @@ jobs:
           cache: maven
           cache-dependency-path: ${{ matrix.service }}/pom.xml
 
+      # The wrapper fetches Maven once, without retrying: a network blip to Maven Central then fails the job before any
+      # code is built. Fetch it first, with three tries.
+      - name: Download Maven
+        run: for attempt in 1 2 3; do ./mvnw -B -ntp -v && exit 0; echo "Maven download failed, retrying in 10 s"; sleep 10; done; exit 1
+
       # Unit tests plus Testcontainers integration tests (Docker is available on GitHub runners).
       - name: Build and test
         run: ./mvnw -B -ntp verify
